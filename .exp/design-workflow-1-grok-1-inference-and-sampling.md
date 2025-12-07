@@ -30,7 +30,7 @@ The workflow orchestrates model loading, compilation of sharded compute function
 - Architecture: Embeddings → 64 Transformer layers (RMSNorm → GQA MultiHeadAttention with RoPE & KV cache → residual → RMSNorm → MoELayer → residual) → output linear to logits.
 - **MultiHeadAttention**: GQA (48 query / 8 KV heads, head_dim=128), supports caching via `Memory` (list of `KVMemory` per layer with k,v,step).
 - **MoELayer**: Router selects top-2 of 8 experts per token, each expert is SwiGLU FFN; uses shard_map/vmap for dispatch (validation-focused, not optimized).
-- Other: `RotaryEmbedding`, custom `Linear` with quantization, `apply_rules` for sharding specs (P('data'), P('model'), etc.).
+- Other: `RotaryEmbedding`, custom `Linear` with quantization support; `apply_rules(rules)` returns a JAX tree mapper function that matches flattened paths (ignoring values with `_`) against regex rules to assign PartitionSpec shards like P('data'), P('model'), enabling distributed parameter sharding.
 - Forward callable via `make(mesh)` integrates sharding, returns `LanguageModelOutput` (logits, model_state=Memory).
 
 ### checkpoint.py
