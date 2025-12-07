@@ -38,13 +38,14 @@ The workflow orchestrates model loading, compilation of sharded compute function
 
 ### tokenizer.model & Others
 - SentencePiece for subword tokenization (pad_token=0, eos_token=2).
-- Dependencies: JAX (distributed arrays, pjit, shard_map), Haiku (modules/transform), NumPy/Jax.numpy, sentencepiece.
+- Dependencies: JAX with CUDA support for GPU acceleration (distributed arrays, pjit, shard_map), Haiku (modules/transform), NumPy/Jax.numpy, sentencepiece. See setup instructions above for installation.
 - checkpoints/: Directory for downloaded weights (torrent or HF).
 
 ## Initialization Sequence
 
 ```mermaid
 sequenceDiagram
+    participant Setup as Environment Setup
     participant User
     participant RunPy as run.py
     participant IR as InferenceRunner
@@ -52,6 +53,10 @@ sequenceDiagram
     participant Model as model.py
     participant Checkpoint as checkpoint.py
     participant JAX as JAX Runtime
+    rect rgb(200, 255, 200)
+        Note over Setup: Prerequisite steps:<br/>- pip install -r requirements.txt (JAX CUDA for Linux)<br/>- Check CUDA compatibility: https://docs.nvidia.com/deploy/cuda-compatibility/<br/>- Download ckpt to checkpoints/
+    end
+    Setup->>User: Provide prepared environment and resources
     User->>RunPy: Execute main()
     RunPy->>IR: Create with config, MR, paths, meshes
     IR->>MR: initialize(dummy_data, meshes)
@@ -127,6 +132,6 @@ sequenceDiagram
 - **Error/Edge Cases**: Assumes sufficient memory/GPUs; handles long contexts by left-truncation/padding. No built-in EOS handling (relies on max_len or app logic). Quantized weights require custom unpickling.
 - **Performance Notes**: MoE router/experts use JAX vmap/shard_map (serial per-token, inefficient for prod). Focus on correctness/single-host validation.
 - **Extensibility**: Modular Haiku design allows custom configs/modules. Generator interface suits serving multiple prompts concurrently.
-- **Dependencies & Setup**: `requirements.txt` (jax[cuda12_pip], haiku, etc.). Download ckpt via torrent/HF, place in checkpoints/.
+- **Dependencies & Setup**: Install via `pip install -r requirements.txt` which includes `jax[cuda12-pip]==0.4.25 -f https://storage.googleapis.com/jax-releases/jax_cuda_releases.html` (NVIDIA CUDA dependencies only for Linux). Please check hardware compatibility at [CUDA Compatibility](https://docs.nvidia.com/deploy/cuda-compatibility/index.html). Download ckpt via torrent/HF, place in checkpoints/.
 
 This document captures the high-level design, derived from code analysis.
