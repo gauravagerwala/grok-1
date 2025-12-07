@@ -112,4 +112,6 @@ sequenceDiagram
 - `checkpoint.py`: restore, tensor loading, sharding utils.
 - `run.py`: Example config instantiation and runner usage.
 
+- **Dependencies & Setup**: Install via `pip install -r requirements.txt` which includes JAX with CUDA12-pip for GPU sharding (Linux-only CUDA deps). Check [CUDA compatibility](https://docs.nvidia.com/deploy/cuda-compatibility/index.html). See README.md for details. Requires checkpoint in `./checkpoints/ckpt-0/`.
+
 This design prioritizes correctness and distributed scalability for the massive Grok-1 model.

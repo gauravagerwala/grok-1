@@ -131,6 +131,8 @@ sequenceDiagram
 - **Caching**: KV memory supports incremental updates; `step` tracks position for RoPE and masking.
 - **Masking**: Causal tril + padding; memory mask for cache length.
 - **Trade-offs**: Simplified MoE (no capacity factor enforcement, inefficient dispatch) prioritizes correctness over speed; requires multiple GPUs (e.g., 8+) due to model size (314B params).
+
+- **Dependencies & Setup**: Requires JAX with CUDA for GPU execution. Install via `pip install -r requirements.txt` (includes jax[cuda12-pip] for Linux). See README.md for installation details and [CUDA compatibility](https://docs.nvidia.com/deploy/cuda-compatibility/index.html). Model state from checkpoint loading prerequisite.
 - **Extensibility**: Can integrate with custom training (add loss via logits vs targets) or fine-tuning loops.
 
 This design enables scalable inference validation on open-weights Grok-1, serving as foundation for further optimizations like expert parallelism or fused kernels.
