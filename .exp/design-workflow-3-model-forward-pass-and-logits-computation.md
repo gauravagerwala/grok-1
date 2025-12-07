@@ -24,7 +24,7 @@ From codebase analysis (`model.py`, `runners.py`):
 Orchestrates setup:
 - Initializes JAX mesh (local/global configs for data/model axes).
 - Defines `logits_fn = hk.transform(lambda tokens: model(tokens)[0])` for logits-only output.
-- Integrates with checkpoint loading and param sharding.
+- Integrates with checkpoint loading (314B params, ~318 GB) and param sharding.
 
 ### LanguageModel (model.py)
 Top-level Haiku module:
