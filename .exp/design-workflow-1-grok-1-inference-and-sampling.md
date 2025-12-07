@@ -14,9 +14,10 @@ The workflow orchestrates model loading, compilation of sharded compute function
 ## Components
 
 ### run.py
-- Defines Grok-1 hyperparameters via `LanguageModelConfig` and `TransformerConfig` (e.g., vocab_size=131072, sequence_len=8192, emb_size=6144, num_layers=64, num_q_heads=48, num_kv_heads=8, num_experts=8, num_selected_experts=2, widening_factor=8, key_size=128, shard_activations=True).
-- Instantiates `InferenceRunner` with `ModelRunner`, checkpoint_path=\"./checkpoints/\", tokenizer_path=\"./tokenizer.model\", mesh configs (local=(1,8) for 8 GPUs, between_hosts=(1,1)).
-- Calls `initialize()` and `run()` generator, demonstrates sampling via `sample_from_model(gen, prompt, max_len=100, temperature=0.01)` on example prompt.
+- Defines helper function `create_grok_1_model() -> LanguageModelConfig` setting `LanguageModelConfig` and `TransformerConfig` with Grok-1 hyperparameters (e.g., vocab_size=128 * 1024, pad_token=0, eos_token=2, sequence_len=8192, emb_size=6144, num_layers=64, num_q_heads=48, num_kv_heads=8, num_experts=8, num_selected_experts=2, widening_factor=8, key_size=128, data_axis="data", model_axis="model", shard_activations=True).
+- Defines `create_inference_runner(model: LanguageModelConfig, checkpoint_path: str, tokenizer_path: str) -> InferenceRunner` to instantiate `InferenceRunner` with `ModelRunner`(model=model, bs_per_device=0.125, checkpoint_path=checkpoint_path), name="local", load=checkpoint_path, tokenizer_path=tokenizer_path, local_mesh_config=(1, 8), between_hosts_config=(1, 1).
+- Defines `generate_text(inference_runner: InferenceRunner, prompt: str, max_len: int = 100, temperature: float = 0.01) -> str` which calls `gen = inference_runner.run()` internally and uses `sample_from_model(gen, prompt, max_len=max_len, temperature=temperature)`.
+- In `main()`, calls helpers to create model and runner, calls `inference_runner.initialize()`, generates text via `generate_text(inference_runner, prompt)` for example "The answer to life the universe and everything is of course", and prints the output.
 
 ### runners.py
 - **ModelRunner**: Configures model dtype (bfloat16), computes batch sizes from bs_per_device * devices * replicas, creates hybrid JAX mesh, defines/transforms Haiku forward functions for full pass and logits-only, applies partition rules for sharding, loads or inits params via checkpoint restore. Supports quantization and activation sharding.
@@ -34,7 +35,8 @@ The workflow orchestrates model loading, compilation of sharded compute function
 - Forward callable via `make(mesh)` integrates sharding, returns `LanguageModelOutput` (logits, model_state=Memory).
 
 ### checkpoint.py
-- `restore()`: Computes shapes, loads pickled sharded checkpoint files (handles `QuantizedWeight8bit`), copies to shared memory (/dev/shm) for fast access, syncs across hosts via broadcast, shards into JAX arrays matching specified sharding/mesh. Supports params_only, init_state fallback, rename/exclude rules.
+- `restore(checkpoint_path: str, state_shapes: Any, mesh, between_hosts_config, params_only: bool = False, state_sharding, init_state: Optional[Any] = None) -> Any` [comprehensive docstring added in PR #313]: Joins path to "ckpt-0", logs loading, uses `load_tensors` for parallel (ThreadPoolExecutor max_workers=32) unpickling of sharded files (tensor{i:05d}_{idx:03d}, filtered by process/tensor_indices), maps keys with `path_tuple_to_string` and rules via `get_load_path_str`/`replace_with_load_state` (tree flatten/map/replace with init fallback for missing), syncs via multihost_utils.broadcast, creates sharded global arrays. Handles `QuantizedWeight8bit`, supports params_only, rename/exclude rules.
+- Utility functions [docstrings added]: `copy_to_shm`/`copy_from_shm` context managers for /dev/shm file ops; `fast_unpickle`/`fast_pickle` for accelerated I/O; sectioned code for clarity (e.g., Tensor loading, Checkpoint restoration).
 
 ### tokenizer.model & Others
 - SentencePiece for subword tokenization (pad_token=0, eos_token=2).
@@ -53,16 +55,18 @@ sequenceDiagram
     participant Checkpoint as checkpoint.py
     participant JAX as JAX Runtime
     User->>RunPy: Execute main()
-    RunPy->>IR: Create with config, MR, paths, meshes
-    IR->>MR: initialize(dummy_data, meshes)
-    MR->>Model: model.initialize(), fprop_dtype=bf16
-    Note over MR,JAX: Calculate batch sizes, create mesh (data, model axes)
-    MR->>MR: hk.transform forward/logits_fn with pjit sharding
-    MR->>Checkpoint: load_or_init -> restore(shapes, mesh, sharding)
+    RunPy->>RunPy: grok_1_model = create_grok_1_model()
+    RunPy->>IR: inference_runner = create_inference_runner(model, CKPT_PATH, "./tokenizer.model")
+    IR->>MR: initialize()
+    MR->>Model: model config, init modules (bfloat16 dtype)
+    Note over MR,JAX: Compute batch sizes, create mesh (data/model axes), sharding rules
+    MR->>MR: hk.transform forward/logits_fn, pjit with specs
+    MR->>Checkpoint: load_or_init() calls restore(shapes, mesh, sharding) [enhanced documentation]
+    Note over Checkpoint: Parallel load_tensors, shm utils, state replacement rules
     Checkpoint->>MR: Sharded params (TrainingState)
-    IR->>IR: Load tokenizer, compile pjit funcs (sample_step, prefill_memory, new_memory) with shardings
-    IR->>IR: Precompile with dummy prompts for pad_sizes
-    RunPy->>IR: gen = run()  // generator setup with initial memory, settings, etc.
+    IR->>IR: Load tokenizer, compute param sharding, compile PJIT funcs (new_memory, prefill_memory, sample_step)
+    IR->>IR: Precompile with dummy prompts for pad_sizes=(1024,)
+    RunPy->>IR: gen = runner.run() called within generate_text() for demo
 ```
 
 ## Inference and Sampling Sequence
