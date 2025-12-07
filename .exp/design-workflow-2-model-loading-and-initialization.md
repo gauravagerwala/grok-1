@@ -23,7 +23,7 @@ The process ensures efficient loading of 314B parameters, correct mapping betwee
 - **Configurations:**
   - `TransformerConfig`: Core params including `emb_size=6144`, `key_size=128`, `num_layers=64`, `num_q_heads=48`, `num_kv_heads=8`, MoE settings (`num_experts=8`, `num_selected_experts=2`, `widening_factor=8`), sharding axes (`data_axis`, `model_axis`), activation sharding flag.
   - `LanguageModelConfig`: Extends with `vocab_size=131072`, `sequence_len=8192`, embedding/output scales, `make()` method to instantiate `LanguageModel` Haiku module (embeddings → transformer → output logits).
-- **Architecture Modules:** Haiku-based decoder-only transformer with RMSNorm, Multi-Head Attention (GQA, RoPE, KV caching), MoE FFN (SwiGLU), custom Linear with quantization support.
+- **Architecture Modules:** Haiku-based decoder-only transformer with RMSNorm, Multi-Head Attention (GQA, RoPE, KV caching), MoE FFN (SwiGLU with `rescale_quantized_weight` for quantized expert matmuls under flexible sharding), custom `Linear` with enhanced quantization support via automatic broadcasting in dequant.
 - **Sharding:** `partition_rules()` returns specs like `P('model', None)` for weights, enabling data/model parallelism.
 - **Initialization:** Uses Haiku initializers with config scales; supports `fprop_dtype=jnp.bfloat16`.
 
@@ -67,6 +67,7 @@ sequenceDiagram
         MR->>+CL: restore(path, shapes, mesh, sharding, params_only=True)
         Note right of CL: load_tensors(): parallel unpickle sharded tensors<br/>from ckpt-0/tensorXXXX_YYY
         CL->>+JM: host_local_to_global_array(state, mesh, sharding)
+        Note over CL,JM: Includes sharding of QuantizedWeight8bit, dequant in forward uses rescale_quantized_weight for fewer shards than experts support
         JM->>+D: Shard params across devices/hosts
         D-->>-JM: 
         JM-->>-CL: Sharded state
@@ -91,7 +92,7 @@ sequenceDiagram
 - **KV Memory:** Sharded for caching in autoregressive generation.
 
 ### Quantization and Precision
-- **8-bit Weights:** Checkpoint may contain `QuantizedWeight8bit`; dequantized on-the-fly in Linear layers.
+- **8-bit Weights:** Checkpoint contains `QuantizedWeight8bit` (int8 weight, bfloat16 scales); dequantized on-the-fly in Linear and MoE layers using `rescale_quantized_weight(weight, scales)` which enables support for model sharding across fewer devices than experts by reshaping tensors to align shapes before multiplication, avoiding broadcast errors.
 - **Compute:** bfloat16 for forward pass to balance precision/speed.
 - **Memory Management:** Sharding + quantization enable loading on limited hardware (e.g., 8x H100s).
 

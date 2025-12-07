@@ -29,12 +29,12 @@ The workflow orchestrates model loading, compilation of sharded compute function
 ### model.py
 - Architecture: Embeddings → 64 Transformer layers (RMSNorm → GQA MultiHeadAttention with RoPE & KV cache → residual → RMSNorm → MoELayer → residual) → output linear to logits.
 - **MultiHeadAttention**: GQA (48 query / 8 KV heads, head_dim=128), supports caching via `Memory` (list of `KVMemory` per layer with k,v,step).
-- **MoELayer**: Router selects top-2 of 8 experts per token, each expert is SwiGLU FFN; uses shard_map/vmap for dispatch (validation-focused, not optimized).
-- Other: `RotaryEmbedding`, custom `Linear` with quantization, `apply_rules` for sharding specs (P('data'), P('model'), etc.).
+- **MoELayer**: Router selects top-2 of 8 experts per token, each expert is SwiGLU FFN; uses shard_map (`moe_slow_matmul1/2`)/vmap for dispatch with `rescale_quantized_weight` for dequantization supporting model sharding with fewer shards than experts (validation-focused, not optimized).
+- Other: `RotaryEmbedding`, custom `Linear` with quantization support enhanced by `rescale_quantized_weight` for flexible sharding in dequantization, `apply_rules` for sharding specs (P('data'), P('model'), etc.).
 - Forward callable via `make(mesh)` integrates sharding, returns `LanguageModelOutput` (logits, model_state=Memory).
 
 ### checkpoint.py
-- `restore()`: Computes shapes, loads pickled sharded checkpoint files (handles `QuantizedWeight8bit`), copies to shared memory (/dev/shm) for fast access, syncs across hosts via broadcast, shards into JAX arrays matching specified sharding/mesh. Supports params_only, init_state fallback, rename/exclude rules.
+- `restore()`: Computes shapes, loads pickled sharded checkpoint files (handles `QuantizedWeight8bit` for quantized weights), copies to shared memory (/dev/shm) for fast access, syncs across hosts via broadcast, shards into JAX arrays matching specified sharding/mesh. Subsequent dequantization in model forward uses `rescale_quantized_weight` to support flexible model parallelism (e.g., fewer shards than experts). Supports params_only, init_state fallback, rename/exclude rules.
 
 ### tokenizer.model & Others
 - SentencePiece for subword tokenization (pad_token=0, eos_token=2).
@@ -59,6 +59,7 @@ sequenceDiagram
     Note over MR,JAX: Calculate batch sizes, create mesh (data, model axes)
     MR->>MR: hk.transform forward/logits_fn with pjit sharding
     MR->>Checkpoint: load_or_init -> restore(shapes, mesh, sharding)
+    Note over MR,Checkpoint: For QuantizedWeight8bit, enables flexible sharding (fewer shards than experts) via rescale_quantized_weight in dequant during forward
     Checkpoint->>MR: Sharded params (TrainingState)
     IR->>IR: Load tokenizer, compile pjit funcs (sample_step, prefill_memory, new_memory) with shardings
     IR->>IR: Precompile with dummy prompts for pad_sizes
@@ -86,19 +87,20 @@ sequenceDiagram
     Gen->>Tok: encode(prompt) -> tokens
     Gen->>Gen: pad tokens, create settings, active=1
     Gen->>Prefill: call prefill_memory(tokens, len, new_settings, slot)
-    Prefill->>LM: hk_forward(tokens, new_mem, length, active)  // process prompt
-    LM->>Samp: sample_token from logits  // sample first token?
+    Prefill->>LM: hk_forward(tokens, new_mem, length, active) (process prompt)
+    LM->>Samp: sample_token from logits (sample first token)
     Prefill->>Mem: update KV cache with prompt tokens + first?
     Prefill->>Gen: updated rngs, last_output, memory, settings
     loop Autoregressive Sampling (while active and < max_len)
         Gen->>Step: sample_step(params, rngs, last_output, memory, settings)
-        Step->>LM: hk_forward(last_token, memory)  // decode step
+        Step->>LM: hk_forward(last_token, memory) (decode step)
+        Note over LM: Forward pass uses `rescale_quantized_weight` in shard_map for robust dequant under fewer shards than experts
         LM->>Samp: sample_token(logits, settings)
         Step->>Mem: update memory with new KV (donate old)
         Step->>Gen: new rngs, sample_output, memory
         Gen->>Gen: append token to sequence, copy to host
         alt Reached max_len or EOS?
-            Gen->>Out: decode all tokens -> yield text
+            Gen->>Out: decode all tokens and yield text
             Gen->>Gen: deactivate slot, free for new req
         end
     end
