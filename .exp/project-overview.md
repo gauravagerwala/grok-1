@@ -89,7 +89,7 @@ C4Context
 
 - **Supporting Files**:
   - `tokenizer.model`: Binary SentencePiece tokenizer (131k vocab).
-  - `requirements.txt`: Dependencies (JAX CUDA, Haiku, NumPy, SentencePiece).
+  - `requirements.txt`: Dependencies including jax[cuda12-pip]==0.4.25 with CUDA12 support (via JAX releases URL), jaxlib==0.4.25 (pinned via PR #315 to avoid incompatibility errors with jax), dm_haiku==0.0.12, numpy==1.26.4, sentencepiece==0.2.0.
   - `checkpoints/`: Directory for weights (must download `ckpt-0/`).
   - `pyproject.toml`: Linting config (Ruff).
 

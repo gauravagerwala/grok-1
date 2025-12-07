@@ -62,7 +62,8 @@ sequenceDiagram
     Checkpoint->>MR: Sharded params (TrainingState)
     IR->>IR: Load tokenizer, compile pjit funcs (sample_step, prefill_memory, new_memory) with shardings
     IR->>IR: Precompile with dummy prompts for pad_sizes
-    RunPy->>IR: gen = run()  // generator setup with initial memory, settings, etc.
+    RunPy->>IR: gen = run()
+    Note over RunPy,IR: generator setup with initial memory, settings, etc.
 ```
 
 ## Inference and Sampling Sequence
@@ -127,6 +128,6 @@ sequenceDiagram
 - **Error/Edge Cases**: Assumes sufficient memory/GPUs; handles long contexts by left-truncation/padding. No built-in EOS handling (relies on max_len or app logic). Quantized weights require custom unpickling.
 - **Performance Notes**: MoE router/experts use JAX vmap/shard_map (serial per-token, inefficient for prod). Focus on correctness/single-host validation.
 - **Extensibility**: Modular Haiku design allows custom configs/modules. Generator interface suits serving multiple prompts concurrently.
-- **Dependencies & Setup**: `requirements.txt` (jax[cuda12_pip], haiku, etc.). Download ckpt via torrent/HF, place in checkpoints/.
+- **Dependencies & Setup**: `requirements.txt` which includes pinned versions: jax[cuda12-pip]==0.4.25 -f https://storage.googleapis.com/jax-releases/jax_cuda_releases.html (for CUDA12 support), jaxlib==0.4.25 (added in PR #315 to prevent version mismatch errors with jax during startup, especially on Windows), dm_haiku==0.0.12, numpy==1.26.4, sentencepiece==0.2.0. Download checkpoint via torrent or HuggingFace, place in checkpoints/.
 
 This document captures the high-level design, derived from code analysis.
