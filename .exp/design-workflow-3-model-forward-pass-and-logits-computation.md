@@ -63,7 +63,7 @@ Pre-norm (with post-norms in code):
 - **RMSNorm**: Custom impl with optional sharding, fp32 internal compute.
 - **Memory**: List of per-layer `KVMemory(k, v [B, max_len, kv_heads, head_dim], step [B])`.
 - **Linear / QuantizedWeight8bit**: Sharded linears with dequant on-the-fly.
-- **Partition Rules**: Explicit specs e.g., attn weights (`data`, `model`), MoE experts replicated or sharded.
+- **Partition Rules**: Defined in model.py as list of (regex, PartitionSpec) pairs (e.g., attn weights P("data", "model"), MoE experts replicated or sharded); applied via `apply_rules` to tree paths (ignoring values) for deriving in/out sharding specs used in pjit compilation.
 
 ## High-Level Sequence Diagram
 

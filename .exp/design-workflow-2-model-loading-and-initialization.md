@@ -24,7 +24,7 @@ The process ensures efficient loading of 314B parameters, correct mapping betwee
   - `TransformerConfig`: Core params including `emb_size=6144`, `key_size=128`, `num_layers=64`, `num_q_heads=48`, `num_kv_heads=8`, MoE settings (`num_experts=8`, `num_selected_experts=2`, `widening_factor=8`), sharding axes (`data_axis`, `model_axis`), activation sharding flag.
   - `LanguageModelConfig`: Extends with `vocab_size=131072`, `sequence_len=8192`, embedding/output scales, `make()` method to instantiate `LanguageModel` Haiku module (embeddings → transformer → output logits).
 - **Architecture Modules:** Haiku-based decoder-only transformer with RMSNorm, Multi-Head Attention (GQA, RoPE, KV caching), MoE FFN (SwiGLU), custom Linear with quantization support.
-- **Sharding:** `partition_rules()` returns specs like `P('model', None)` for weights, enabling data/model parallelism.
+- **Sharding:** `partition_rules()` returns list of (regex rule, PartitionSpec) pairs, which `apply_rules` maps to parameter tree paths (ignoring values) during sharding computation in runners.py; examples include `P('model', None)` for weights, enabling data/model parallelism across mesh axes.
 - **Initialization:** Uses Haiku initializers with config scales; supports `fprop_dtype=jnp.bfloat16`.
 
 ### Orchestration (`runners.py`)
@@ -59,7 +59,7 @@ sequenceDiagram
     MR->>+JM: make_mesh(configs)
     JM-->>-MR: mesh
     MR->>+MR: hk.transform(forward) & pjit
-    MR->>+MR: compute state_sharding via eval_shape & partition_rules
+    MR->>+MR: compute state_sharding via eval_shape, model.partition_rules(), & apply_rules mapping
 
     alt Load from Checkpoint
         MR->>+MR: load_or_init(init_data, from_checkpoint=True)
