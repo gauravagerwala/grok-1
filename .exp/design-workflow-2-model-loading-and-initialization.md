@@ -34,13 +34,13 @@ The process ensures efficient loading of 314B parameters, correct mapping betwee
 - Supports custom `init_fn`, RNG seeding, transform flags for full state (params/optimizers in future).
 
 ### Checkpoint Handling (`checkpoint.py`)
-- **`restore(checkpoint_path, state_shapes, mesh, between_hosts_config, state_sharding, params_only, init_state)`:** Loads and shards params.
-  - `load_tensors()`: Multithreaded (32 workers) parallel unpickling of sharded files (`tensor{i:05d}_{idx:03d}`) based on process index.
-  - `replace_with_load_state()`: Maps checkpoint keys to model structure using regex rename/exclude rules, fills missing with zeros or init.
-  - Assembly: Flattens/unflattens trees, sanity checks param keys.
-  - Distribution: `multihost_utils.host_local_array_to_global_array` to create sharded global arrays.
-- **Optimizations:** `fast_unpickle`/`fast_pickle` using `/dev/shm` temp files for I/O speed; handles `QuantizedWeight8bit`.
-- Logging per rank for debugging.
+- **`restore(checkpoint_path: str, state_shapes: Any, mesh, between_hosts_config, params_only: bool, state_sharding, init_state: Optional[Any] = None) -> Any`** [docstring added]: Loads and shards params from checkpoint; computes ckpt_path="ckpt-0", logs, calls `load_tensors` for parallel file loading, uses `replace_with_load_state` for mapping and merging with init_state using rules, creates global sharded arrays via multihost_utils.
+  - `load_tensors(shaped_arrays, directory, mesh_config, tensor_indices=None)` [docstring added]: Parallel loading via ThreadPoolExecutor(max_workers=32), generates fs for fast_unpickle on filtered files per process/mesh/tensor_indices, collects into list.
+  - `replace_with_load_state(init_state, load_state, load_rename_rules=None, load_exclude_rules=None, mesh_config=(1,1)) -> Any` [docstring added]: Flattens trees with paths, builds load_map, replaces matching keys (apply rules), handles missing/unmatched, unflattens to init structure.
+  - Helpers [docstrings added]: `path_tuple_to_string(path: tuple) -> str` for path serialization; `get_load_path_str(init_path_str, rules...) -> Optional[str]` for rule application (exclude then rename).
+  - Assembly & Distribution: Tree ops with jax.tree_util, sanity via key matching, host_local_to_global_array for sharding.
+- **Optimizations and Utilities** [sections & docstrings added]: `copy_to_shm(file: str)` / `copy_from_shm(file: str)` context managers for shm temp files avoiding copies if already shm; `fast_unpickle(path) -> Any` / `fast_pickle(obj, path)` using them for speed; handles `QuantizedWeight8bit` via import alias.
+- Logging: rank_logger.info for loading progress, per-rank debugging.
 
 ## Sequence Diagram
 
@@ -64,8 +64,9 @@ sequenceDiagram
     alt Load from Checkpoint
         MR->>+MR: load_or_init(init_data, from_checkpoint=True)
         MR->>+MR: eval_shape(init_fn) -> shapes
-        MR->>+CL: restore(path, shapes, mesh, sharding, params_only=True)
-        Note right of CL: load_tensors(): parallel unpickle sharded tensors<br/>from ckpt-0/tensorXXXX_YYY
+        MR->>+CL: restore(path, shapes, mesh, sharding, params_only=True) [docstring enhanced]
+        Note right of CL: load_tensors(): parallel (32 workers) unpickle via fast_unpickle & shm utils<br/>sharded files tensor{i:05d}_{idx:03d} from ckpt-0/, filtered by indices/process, rules applied in replace_with_load_state
+        Note right of CL: copy_to_shm, path mapping, tree replacement, multihost sync & global array sharding
         CL->>+JM: host_local_to_global_array(state, mesh, sharding)
         JM->>+D: Shard params across devices/hosts
         D-->>-JM: 
