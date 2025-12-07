@@ -56,7 +56,7 @@ C4Context
       SentencePiece model (tokenizer.model)
     }
 
-    user --> grok_runner : Executes run.py with prompt
+    user --> grok_runner : Executes run.py (with added comments, try-except error handling, f-string logging)
     grok_runner --> checkpoint_provider : Downloads weights (ckpt-0/)
     grok_runner --> hardware : Distributed computation (sharded model/activations)
     grok_runner --> tokenizer_file : Loads tokenizer for input/output
@@ -82,7 +82,7 @@ C4Context
   - `InferenceRunner`: Manages inference loop, batching, padding, sampling (top-k=8, nucleus-p).
   - Sampling functions: `sample_token` with temperature and masking.
 
-- **run.py**: Entry-point script.
+- **run.py**: Entry-point script enhanced with configuration comments, try-except error handling around model initialization and inference calls, f-string logging for errors, and improved output formatting.
   - Instantiates config matching Grok-1 specs.
   - Initializes runner with local/global mesh configs.
   - Runs test inference on a sample prompt and prints output.
@@ -99,7 +99,7 @@ C4Container
     title Grok-1 Runner Container Diagram
 
     System_Boundary(c1, "Grok-1 Runner") {
-        Container(script, "Inference Script", "run.py", "CLI entry point: configs model, initializes runner, runs test generation")
+        Container(script, "Inference Script", "run.py", "CLI entry point: configs model with explanatory comments, initializes runner in try-except, runs test generation with error handling and f-string logging")
         ContainerDb(checkpoints, "Checkpoint Storage", "checkpoints/ckpt-0/", "Model weights (314B params, possibly quantized)")
 
         Container(model_impl, "Model Implementation", "model.py + Haiku modules", "Transformer with MoE, attention, embeddings; sharded params")
