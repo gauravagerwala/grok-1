@@ -4,10 +4,12 @@
 
 The \"Grok-1 Inference and Sampling\" workflow provides the machinery to load the Grok-1 model's 314 billion parameters from a checkpoint, initialize the decoder-only transformer architecture with Mixture-of-Experts (MoE) layers and Grouped Query Attention (GQA), set up distributed sharding across GPUs using JAX meshes and PJIT, tokenize prompts with SentencePiece, and generate text autoregressively. Sampling incorporates temperature-controlled softmax, nucleus (top-p) filtering for diversity control, and top-k logging. The design emphasizes correctness for validation, supporting batched multi-request handling via a generator that manages KV caches per request slot, padding for variable lengths, and efficient decode steps post-prefill.
 
-Key inputs: Checkpoint in `./checkpoints/ckpt-0/`, `tokenizer.model`, GPU cluster, prompts as `Request` objects (prompt str, temperature float, nucleus_p float, rng_seed int, max_len int).  
+Key inputs: Checkpoint in `./checkpoints/ckpt-0/` (automated download and symlink via `just download-weights` in Justfile), `tokenizer.model`, GPU cluster, prompts as `Request` objects (prompt str, temperature float, nucleus_p float, rng_seed int, max_len int).  
 Outputs: Generated text strings.  
-Entry points: `run.py` for test run, or `InferenceRunner().run()` generator for streaming requests.  
-Relevant files: `run.py`, `runners.py`, `model.py`, `checkpoint.py`, `tokenizer.model`.
+Entry points: `just test` (runs `run.py`) for test run, or `runners.InferenceRunner().run()` generator for streaming requests. Use `nix develop` from `flake.nix` for dev environment setup including deps and tools.  
+Relevant files (core): `run.py`, `runners.py`, `model.py`, `checkpoint.py`, `tokenizer.model`.
+
+Development and setup files: `Justfile` (tasks for download and test), `flake.nix` (Nix dev shell), `.envrc` (direnv integration), `.env.public` (magnet link), `requirements.txt` (Python deps), `.github/hooks/pre-commit` (ruff pre-commit), `.github/workflows/test.yml` (CI linting).
 
 The workflow orchestrates model loading, compilation of sharded compute functions, prompt processing (prefill KV cache while sampling first token), and iterative single-token generation using cached attention keys/values, until max length or EOS.
 
@@ -45,6 +47,7 @@ The workflow orchestrates model loading, compilation of sharded compute function
 
 ```mermaid
 sequenceDiagram
+    participant Setup as "Dev Setup (Addition)"
     participant User
     participant RunPy as run.py
     participant IR as InferenceRunner
@@ -52,7 +55,8 @@ sequenceDiagram
     participant Model as model.py
     participant Checkpoint as checkpoint.py
     participant JAX as JAX Runtime
-    User->>RunPy: Execute main()
+    Setup->>User: nix develop<br/>direnv allow<br/>just download-weights<br/>(reproducible env, deps install, checkpoint torrent download & symlink)
+    User->>RunPy: Execute main()<br/>or just test
     RunPy->>IR: Create with config, MR, paths, meshes
     IR->>MR: initialize(dummy_data, meshes)
     MR->>Model: model.initialize(), fprop_dtype=bf16
@@ -60,10 +64,11 @@ sequenceDiagram
     MR->>MR: hk.transform forward/logits_fn with pjit sharding
     MR->>Checkpoint: load_or_init -> restore(shapes, mesh, sharding)
     Checkpoint->>MR: Sharded params (TrainingState)
-    IR->>IR: Load tokenizer, compile pjit funcs (sample_step, prefill_memory, new_memory) with shardings
+    IR->>IR: Load tokenizer<br/>compile pjit funcs (sample_step, prefill_memory, new_memory)<br/>with shardings
     IR->>IR: Precompile with dummy prompts for pad_sizes
     RunPy->>IR: gen = run()  // generator setup with initial memory, settings, etc.
 ```
+Note: New "Dev Setup" participant and steps reflect PR #286 additions for environment and data preparation. Core sequence unchanged.
 
 ## Inference and Sampling Sequence
 
@@ -104,6 +109,41 @@ sequenceDiagram
     end
 ```
 
+## Development Environment and Setup Sequence
+
+PR #286 adds infrastructure for reproducible dev environments and automated setup, streamlining preparation for this workflow.
+
+### Setup Sequence
+
+```mermaid
+sequenceDiagram
+    participant Dev as Developer
+    participant Nix as Nix Flake
+    participant Direnv as Direnv (.envrc)
+    participant Env as .env.public
+    participant Just as Justfile
+    participant Transmission as Transmission CLI
+    participant Checkpoints as checkpoints/
+    participant GitHooks as Git Hooks
+    participant Ruff as Ruff Linter
+    participant Python as Python Venv
+    Dev->>Nix: nix develop or direnv allow
+    Nix->>Direnv: source .envrc (use flake, python layout)
+    Direnv->>Env: load GROK_MAGNET_LINK
+    Nix->>Just: install just
+    Nix->>Transmission: install transmission
+    Nix->>Ruff: install ruff
+    Nix->>Python: create .venv, pip install requirements.txt
+    Nix->>GitHooks: git config core.hooksPath .github/hooks
+    GitHooks->>Ruff: pre-commit runs ruff check
+    Dev->>Just: just download-weights
+    Just->>Transmission: transmission-cli --download-dir checkpoints $GROK_MAGNET_LINK
+    Transmission->>Checkpoints: download grok-1/ckpt-0/
+    Just->>Checkpoints: ln -s grok-1/ckpt-0 ckpt-0
+    Dev->>Just: just test (runs python run.py)
+    Note over Dev,Ruff: GitHub CI test.yml runs ruff on PRs/push
+```
+
 ## Sharding and Distributed Execution
 
 - **Mesh Configuration**: `make_mesh(local=(data_replicas, model_par), between_hosts=(data_hosts, model_hosts))` creates hybrid mesh for SPMD parallelism. E.g., local 1x8 shards model across 8 GPUs.
@@ -127,6 +167,13 @@ sequenceDiagram
 - **Error/Edge Cases**: Assumes sufficient memory/GPUs; handles long contexts by left-truncation/padding. No built-in EOS handling (relies on max_len or app logic). Quantized weights require custom unpickling.
 - **Performance Notes**: MoE router/experts use JAX vmap/shard_map (serial per-token, inefficient for prod). Focus on correctness/single-host validation.
 - **Extensibility**: Modular Haiku design allows custom configs/modules. Generator interface suits serving multiple prompts concurrently.
-- **Dependencies & Setup**: `requirements.txt` (jax[cuda12_pip], haiku, etc.). Download ckpt via torrent/HF, place in checkpoints/.
+- **Dependencies & Setup**:
+  - Python dependencies: `requirements.txt` (jax[cuda12_pip], haiku, sentencepiece, numpy, etc.).
+  - Reproducible dev environment: `flake.nix` enables `nix develop` shell that auto-creates `.venv`, installs requirements via pip, tools (just, transmission for torrent, ruff linter), and sets git core.hooksPath to `.github/hooks` for pre-commit ruff checks.
+  - Direnv: `.envrc` for automatic nix flake and python layout activation, loads `.env.public` containing `GROK_MAGNET_LINK`.
+  - Checkpoint download: ~314B weights via torrent (magnet URI) or Hugging Face to `./checkpoints/`. Place/ symlink as `ckpt-0`. Automated with `just download-weights` (uses transmission-cli, creates dir/symlink).
+  - Testing: `just test` runs `python run.py`; or direct execution.
+  - Quality control: Ruff linting in local pre-commit and GitHub Actions CI (`.github/workflows/test.yml`) on PRs and pushes to main.
+  - Concerns: Large download untested in PR due to size; requires stable internet and sufficient disk space.
 
 This document captures the high-level design, derived from code analysis.
