@@ -62,7 +62,7 @@ sequenceDiagram
     Checkpoint->>MR: Sharded params (TrainingState)
     IR->>IR: Load tokenizer, compile pjit funcs (sample_step, prefill_memory, new_memory) with shardings
     IR->>IR: Precompile with dummy prompts for pad_sizes
-    RunPy->>IR: gen = run()  // generator setup with initial memory, settings, etc.
+    RunPy->>IR: gen = run() (setup with initial memory, settings, etc.)
 ```
 
 ## Inference and Sampling Sequence
