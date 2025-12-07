@@ -1,0 +1,31 @@
+{
+  "workflows": [
+    {
+      "name": "Grok-1 Inference and Sampling",
+      "description": "This workflow loads the Grok-1 model checkpoint, initializes the transformer model using JAX and Haiku with support for distributed sharding, and performs autoregressive text generation from input prompts using a combination of top-p and temperature sampling. Supports KV caching for efficient generation and batched requests via generator.",
+      "input": " - Checkpoint weights in ./checkpoints/ckpt-0/\n - tokenizer.model\n - GPU resources\n - Prompts as Request objects with params like temperature, max_len\n - Mesh configs for distribution",
+      "output": "Generated text from prompts",
+      "entry_point": "run.py or runners.InferenceRunner().run() generator",
+      "relevant_files": ["run.py", "runners.py", "model.py", "checkpoint.py", "tokenizer.model"],
+      "doc": ".exp/design-workflow-1-grok-1-inference-and-sampling.md"
+    },
+    {
+      "name": "Model Loading and Initialization",
+      "description": "Defines the model architecture and loads or initializes model parameters from checkpoint or randomly. Supports quantization, activation sharding, and distributed sharding across multiple devices/hosts.",
+      "input": "Model config (LanguageModelConfig, TransformerConfig), checkpoint path, optional init data, mesh configs",
+      "output": "Initialized TrainingState with params, sharded across mesh",
+      "entry_point": "runners.ModelRunner.load_or_init() or checkpoint.restore()",
+      "relevant_files": ["model.py", "runners.py", "checkpoint.py"],
+      "doc": ".exp/design-workflow-2.md"
+    },
+    {
+      "name": "Model Forward Pass and Logits Computation",
+      "description": "Performs forward pass through the model to compute logits for given input tokens. Useful for evaluation, loss computation, or integration into custom training/inference loops.",
+      "input": "Tokenized input sequences, initialized model state, optional KV memory for caching",
+      "output": "Logits arrays [batch, seq, vocab], updated memory for caching",
+      "entry_point": "runners.ModelRunner.logits_fn or model forward functions",
+      "relevant_files": ["runners.py", "model.py"],
+      "doc": ".exp/design-workflow-3.md"
+    }
+  ]
+}
