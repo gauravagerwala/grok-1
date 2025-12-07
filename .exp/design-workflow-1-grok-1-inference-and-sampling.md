@@ -34,7 +34,7 @@ The workflow orchestrates model loading, compilation of sharded compute function
 - Forward callable via `make(mesh)` integrates sharding, returns `LanguageModelOutput` (logits, model_state=Memory).
 
 ### checkpoint.py
-- `restore()`: Computes shapes, loads pickled sharded checkpoint files (handles `QuantizedWeight8bit`), copies to shared memory (/dev/shm) for fast access, syncs across hosts via broadcast, shards into JAX arrays matching specified sharding/mesh. Supports params_only, init_state fallback, rename/exclude rules.
+- `restore()`: Computes shapes, loads pickled sharded checkpoint files (handles `QuantizedWeight8bit`), uses improved context-managed copying to/from shared memory (/dev/shm) for fast and reliable access, with enhanced error handling and logging for temporary files, syncs across hosts via broadcast, shards into JAX arrays matching specified sharding/mesh. Supports params_only, init_state fallback, rename/exclude rules.
 
 ### tokenizer.model & Others
 - SentencePiece for subword tokenization (pad_token=0, eos_token=2).
@@ -58,7 +58,7 @@ sequenceDiagram
     MR->>Model: model.initialize(), fprop_dtype=bf16
     Note over MR,JAX: Calculate batch sizes, create mesh (data, model axes)
     MR->>MR: hk.transform forward/logits_fn with pjit sharding
-    MR->>Checkpoint: load_or_init -> restore(shapes, mesh, sharding)
+    MR->>Checkpoint: load_or_init -> restore() w/ improved shm tempfile handling & error logging(shapes, mesh, sharding)
     Checkpoint->>MR: Sharded params (TrainingState)
     IR->>IR: Load tokenizer, compile pjit funcs (sample_step, prefill_memory, new_memory) with shardings
     IR->>IR: Precompile with dummy prompts for pad_sizes
