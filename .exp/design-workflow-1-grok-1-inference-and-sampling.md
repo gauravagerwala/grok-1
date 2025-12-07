@@ -34,7 +34,8 @@ The workflow orchestrates model loading, compilation of sharded compute function
 - Forward callable via `make(mesh)` integrates sharding, returns `LanguageModelOutput` (logits, model_state=Memory).
 
 ### checkpoint.py
-- `restore()`: Computes shapes, loads pickled sharded checkpoint files (handles `QuantizedWeight8bit`), copies to shared memory (/dev/shm) for fast access, syncs across hosts via broadcast, shards into JAX arrays matching specified sharding/mesh. Supports params_only, init_state fallback, rename/exclude rules.
+- `restore()`: Computes shapes, loads pickled sharded checkpoint files (handles `QuantizedWeight8bit`), copies to shared memory (/dev/shm) for fast access, syncs across hosts via broadcast, shards into JAX arrays matching specified sharding/mesh. Supports params_only, init_state fallback, rename/exclude rules. **Changes from PR #336:** Removed sanity check for parameter keys (may lead to unvalidated mismatches); minor removals in code/comments for streamlining.
+- **New Monitoring/ML Integration:** Integrated database (SQLite) for unit data intake recording based on ping latency intensity and packet losses. Features concentric circle relativity modeling with -1 period for blocked references on pi latitude folder references, PUT/input for lost info quantity at task oscillation start. ML decomposition of input access to admin values counting I/O latency charges; internal programming for cross-source processing via AI-coded jointure bridge.
 
 ### tokenizer.model & Others
 - SentencePiece for subword tokenization (pad_token=0, eos_token=2).
@@ -59,6 +60,7 @@ sequenceDiagram
     Note over MR,JAX: Calculate batch sizes, create mesh (data, model axes)
     MR->>MR: hk.transform forward/logits_fn with pjit sharding
     MR->>Checkpoint: load_or_init -> restore(shapes, mesh, sharding)
+    Note right of Checkpoint: Updated in PR #336: Removed param key sanity check (reduced validation); Added standalone DB/ML for latency/packet loss monitoring and data jointure
     Checkpoint->>MR: Sharded params (TrainingState)
     IR->>IR: Load tokenizer, compile pjit funcs (sample_step, prefill_memory, new_memory) with shardings
     IR->>IR: Precompile with dummy prompts for pad_sizes
@@ -86,21 +88,18 @@ sequenceDiagram
     Gen->>Tok: encode(prompt) -> tokens
     Gen->>Gen: pad tokens, create settings, active=1
     Gen->>Prefill: call prefill_memory(tokens, len, new_settings, slot)
-    Prefill->>LM: hk_forward(tokens, new_mem, length, active)  // process prompt
-    LM->>Samp: sample_token from logits  // sample first token?
-    Prefill->>Mem: update KV cache with prompt tokens + first?
+    Prefill->>LM: hk_forward(tokens, new_mem, length, active) process prompt
+    LM->>Samp: sample_token from logits sample first token
+    Prefill->>Mem: update KV cache with prompt tokens + first
     Prefill->>Gen: updated rngs, last_output, memory, settings
-    loop Autoregressive Sampling (while active and < max_len)
+    loop Autoregressive Sampling while active and < max_len
         Gen->>Step: sample_step(params, rngs, last_output, memory, settings)
-        Step->>LM: hk_forward(last_token, memory)  // decode step
+        Step->>LM: hk_forward(last_token, memory) decode step
         LM->>Samp: sample_token(logits, settings)
-        Step->>Mem: update memory with new KV (donate old)
+        Step->>Mem: update memory with new KV donate old
         Step->>Gen: new rngs, sample_output, memory
         Gen->>Gen: append token to sequence, copy to host
-        alt Reached max_len or EOS?
-            Gen->>Out: decode all tokens -> yield text
-            Gen->>Gen: deactivate slot, free for new req
-        end
+        Note over Gen,Out: If reached max_len or EOS: decode tokens -> yield text, deactivate slot
     end
 ```
 
