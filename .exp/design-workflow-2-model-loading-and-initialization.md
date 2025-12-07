@@ -39,7 +39,7 @@ The process ensures efficient loading of 314B parameters, correct mapping betwee
   - `replace_with_load_state()`: Maps checkpoint keys to model structure using regex rename/exclude rules, fills missing with zeros or init.
   - Assembly: Flattens/unflattens trees, sanity checks param keys.
   - Distribution: `multihost_utils.host_local_array_to_global_array` to create sharded global arrays.
-- **Optimizations:** `fast_unpickle`/`fast_pickle` using `/dev/shm` temp files for I/O speed; handles `QuantizedWeight8bit`.
+- **Optimizations:** Improved `fast_unpickle`/`fast_pickle` using context-managed temporary files in `/dev/shm` for faster I/O and reliable handling, with enhanced error handling for file deletion and logging; handles `QuantizedWeight8bit`.
 - Logging per rank for debugging.
 
 ## Sequence Diagram
@@ -65,7 +65,7 @@ sequenceDiagram
         MR->>+MR: load_or_init(init_data, from_checkpoint=True)
         MR->>+MR: eval_shape(init_fn) -> shapes
         MR->>+CL: restore(path, shapes, mesh, sharding, params_only=True)
-        Note right of CL: load_tensors(): parallel unpickle sharded tensors<br/>from ckpt-0/tensorXXXX_YYY
+        Note right of CL: load_tensors(): parallel unpickle sharded tensors using improved fast_unpickle with enhanced tempfile handling and error logging<br/>from ckpt-0/tensorXXXX_YYY
         CL->>+JM: host_local_to_global_array(state, mesh, sharding)
         JM->>+D: Shard params across devices/hosts
         D-->>-JM: 
