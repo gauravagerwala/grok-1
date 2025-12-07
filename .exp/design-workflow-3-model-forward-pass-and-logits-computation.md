@@ -47,7 +47,7 @@ Pre-norm (with post-norms in code):
 
 ### MultiHeadAttention / MHABlock (model.py)
 - Projections: Q (48 heads), KV (8 heads) via sharded `Linear`.
-- RoPE application on Q/K.
+- RoPE application on Q/K via `RotaryEmbedding` module (standard JAX or optional fused Triton kernel for optimized performance: 2.9× speedup, in-place FMA, warp-optimal; see [PR #434](https://github.com/xai-org/grok-1/pull/434) and `examples/triton_rope_fused.py`).
 - KV cache update via dynamic slice (or shard_map for distributed).
 - Scaled dot-product attention with causal mask, softmax in fp32, tanh scaling.
 - Output projection sharded over model/data.
@@ -81,7 +81,7 @@ sequenceDiagram
     E->>T: embeddings + causal/pad masks
     Note over T,KV: Update KV per layer if provided
     loop 64 Decoder Layers
-        T->>T: RMSNorm -> GQA Self-Attn (RoPE, causal) -> res-add -> RMSNorm
+        T->>T: RMSNorm -> GQA Self-Attn (RoPE w/ optional fused Triton kernel, causal) -> res-add -> RMSNorm
         T->>T: RMSNorm -> MoE (top-2/8 experts, SwiGLU) -> res-add -> RMSNorm
     end
     T->>F: final hidden states [B, T, 6144]
@@ -105,7 +105,7 @@ sequenceDiagram
     participant Out as Layer Output
 
     In->>N1: normalize
-    N1->>A: compute QKV proj, RoPE, attn weights (causal mask), softmax, output proj; update layer KV cache
+    N1->>A: compute QKV proj, RoPE (w/ optional fused Triton kernel for speedup), attn weights (causal mask), softmax, output proj; update layer KV cache
     A->>N2: normalize attn output
     N2->>R1: attn + input residual
     R1->>N3: normalize
@@ -128,7 +128,8 @@ sequenceDiagram
 
 - **Precision**: bfloat16 for forward pass; fp32 for router/attention softmax stability.
 - **Quantization**: 8-bit weights loaded/dequantized during linear ops via custom shard_map mul.
-- **Caching**: KV memory supports incremental updates; `step` tracks position for RoPE and masking.
+- **RoPE Optimization**: Optional use of fused Triton kernel for RoPE application, providing 2.9× speedup (2.81ms → 0.97ms @16k context, H100 FP16), in-place and warp-optimal (see PR #434).
+- **Caching**: KV memory supports incremental updates; `step` tracks position for RoPE (including optimized fused kernels) and masking.
 - **Masking**: Causal tril + padding; memory mask for cache length.
 - **Trade-offs**: Simplified MoE (no capacity factor enforcement, inefficient dispatch) prioritizes correctness over speed; requires multiple GPUs (e.g., 8+) due to model size (314B params).
 - **Extensibility**: Can integrate with custom training (add loss via logits vs targets) or fine-tuning loops.
