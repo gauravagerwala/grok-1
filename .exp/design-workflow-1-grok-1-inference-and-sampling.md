@@ -14,9 +14,12 @@ The workflow orchestrates model loading, compilation of sharded compute function
 ## Components
 
 ### run.py
+- Provides security enhancements: checkpoint integrity validation via `validate_checkpoint` using hashlib.sha256 hash comparison against expected value, rate limiting by setting `inference_runner.rate_limit = 100`, and example authenticated web endpoint `/inference` with `@auth.login_required` decorator for secure API access.
 - Defines Grok-1 hyperparameters via `LanguageModelConfig` and `TransformerConfig` (e.g., vocab_size=131072, sequence_len=8192, emb_size=6144, num_layers=64, num_q_heads=48, num_kv_heads=8, num_experts=8, num_selected_experts=2, widening_factor=8, key_size=128, shard_activations=True).
-- Instantiates `InferenceRunner` with `ModelRunner`, checkpoint_path=\"./checkpoints/\", tokenizer_path=\"./tokenizer.model\", mesh configs (local=(1,8) for 8 GPUs, between_hosts=(1,1)).
+- Instantiates `InferenceRunner` with `ModelRunner`, checkpoint_path="./checkpoints/", tokenizer_path="./tokenizer.model", mesh configs (local=(1,8) for 8 GPUs, between_hosts=(1,1)), and rate limiting configuration.
+- Calls `validate_checkpoint(CKPT_PATH, CKPT_HASH)` at start of `main()` to verify checkpoint before model setup.
 - Calls `initialize()` and `run()` generator, demonstrates sampling via `sample_from_model(gen, prompt, max_len=100, temperature=0.01)` on example prompt.
+- Includes setup for web server integration to expose inference securely.
 
 ### runners.py
 - **ModelRunner**: Configures model dtype (bfloat16), computes batch sizes from bs_per_device * devices * replicas, creates hybrid JAX mesh, defines/transforms Haiku forward functions for full pass and logits-only, applies partition rules for sharding, loads or inits params via checkpoint restore. Supports quantization and activation sharding.
@@ -47,13 +50,16 @@ The workflow orchestrates model loading, compilation of sharded compute function
 sequenceDiagram
     participant User
     participant RunPy as run.py
+    participant Sec as Security Validation
     participant IR as InferenceRunner
     participant MR as ModelRunner
     participant Model as model.py
     participant Checkpoint as checkpoint.py
     participant JAX as JAX Runtime
     User->>RunPy: Execute main()
-    RunPy->>IR: Create with config, MR, paths, meshes
+    RunPy->>Sec: validate_checkpoint(path, expected_hash)
+    Sec-->>RunPy: Valid? Proceed / Error
+    RunPy->>IR: Create with config, MR, paths, meshes, rate_limit
     IR->>MR: initialize(dummy_data, meshes)
     MR->>Model: model.initialize(), fprop_dtype=bf16
     Note over MR,JAX: Calculate batch sizes, create mesh (data, model axes)
@@ -70,6 +76,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     participant Gen as Generator (run())
+    participant Auth as Auth Endpoint
     participant Req as Request
     participant Tok as Tokenizer
     participant Prefill as prefill_memory
@@ -78,29 +85,43 @@ sequenceDiagram
     participant Samp as sample_token
     participant Mem as KV Memory
     participant Out as Output
+    participant RL as Rate Limiter
 
     Note over Gen: Initial setup: memory, rngs, settings, last_output
 
-    Gen->>Req: yield (wait for input)
-    Req->>Gen: send Request(prompt, temp, p, seed, max_len)
-    Gen->>Tok: encode(prompt) -> tokens
-    Gen->>Gen: pad tokens, create settings, active=1
-    Gen->>Prefill: call prefill_memory(tokens, len, new_settings, slot)
-    Prefill->>LM: hk_forward(tokens, new_mem, length, active)  // process prompt
-    LM->>Samp: sample_token from logits  // sample first token?
-    Prefill->>Mem: update KV cache with prompt tokens + first?
-    Prefill->>Gen: updated rngs, last_output, memory, settings
-    loop Autoregressive Sampling (while active and < max_len)
-        Gen->>Step: sample_step(params, rngs, last_output, memory, settings)
-        Step->>LM: hk_forward(last_token, memory)  // decode step
-        LM->>Samp: sample_token(logits, settings)
-        Step->>Mem: update memory with new KV (donate old)
-        Step->>Gen: new rngs, sample_output, memory
-        Gen->>Gen: append token to sequence, copy to host
-        alt Reached max_len or EOS?
-            Gen->>Out: decode all tokens -> yield text
-            Gen->>Gen: deactivate slot, free for new req
+    Gen->>Auth: Available via API
+    Auth->>RL: Check rate limit
+    RL-->>Auth: Allowed?
+    Auth->>Req: Prompt for auth
+    Req->>Auth: Provide credentials / token
+    Auth->>Auth: login_required validation
+    alt Auth passed and rate ok
+        Auth->>Gen: send Request(prompt, temp, p, seed, max_len)
+        Gen->>Tok: encode(prompt) -> tokens
+        Gen->>Gen: pad tokens, create settings, active=1
+        Gen->>Prefill: call prefill_memory(tokens, len, new_settings, slot)
+        Prefill->>LM: hk_forward(tokens, new_mem, length, active)  // process prompt
+        LM->>Samp: sample_token from logits  // sample first token?
+        Prefill->>Mem: update KV cache with prompt tokens + first?
+        Prefill->>Gen: updated rngs, last_output, memory, settings
+        loop Autoregressive Sampling (while active and < max_len)
+            Gen->>RL: Check rate limit for step
+            RL-->>Gen: Allowed?
+            alt Yes
+                Gen->>Step: sample_step(params, rngs, last_output, memory, settings)
+                Step->>LM: hk_forward(last_token, memory)  // decode step
+                LM->>Samp: sample_token(logits, settings)
+                Step->>Mem: update memory with new KV (donate old)
+                Step->>Gen: new rngs, sample_output, memory
+                Gen->>Gen: append token to sequence, copy to host
+                alt Reached max_len or EOS?
+                    Gen->>Out: decode all tokens -> yield text
+                    Gen->>Gen: deactivate slot, free for new req
+                end
+            end
         end
+    else
+        Auth->>Req: Reject access (401/429)
     end
 ```
 
