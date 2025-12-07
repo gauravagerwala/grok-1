@@ -36,25 +36,20 @@ High-level flow:
 C4Context
     title Grok-1 Inference System Context
 
-    Person(user, "User/Developer") {
-      * Runs inference script
-    }
+    Person(user, "User/Developer", "Runs inference script")
 
-    System(grok_runner, "Grok-1 Runner") {
-      This codebase: Loads model, checkpoint, tokenizer; runs distributed inference on GPUs.
-    }
 
-    System_Ext(checkpoint_provider, "Checkpoint Provider") {
-      Hugging Face Hub or Torrent client
-    }
+    System(grok_runner, "Grok-1 Runner", "This codebase: Loads model, checkpoint, tokenizer; runs distributed inference on GPUs.")
 
-    System_Ext(hardware, "GPU Hardware") {
-      Multi-GPU cluster (e.g., via JAX devices)
-    }
 
-    System_Ext(tokenizer_file, "Tokenizer File") {
-      SentencePiece model (tokenizer.model)
-    }
+    System_Ext(checkpoint_provider, "Checkpoint Provider", "Hugging Face Hub or Torrent client")
+
+
+    System_Ext(hardware, "GPU Hardware", "Multi-GPU cluster (e.g., via JAX devices)")
+
+
+    System_Ext(tokenizer_file, "Tokenizer File", "SentencePiece model tokenizer.model")
+
 
     user --> grok_runner : Executes run.py with prompt
     grok_runner --> checkpoint_provider : Downloads weights (ckpt-0/)

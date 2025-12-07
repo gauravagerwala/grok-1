@@ -105,7 +105,7 @@ sequenceDiagram
     participant Out as Layer Output
 
     In->>N1: normalize
-    N1->>A: compute QKV proj, RoPE, attn weights (causal mask), softmax, output proj; update layer KV cache
+    N1->>A: compute QKV proj, RoPE, attn weights (causal mask), softmax, output proj, update layer KV cache
     A->>N2: normalize attn output
     N2->>R1: attn + input residual
     R1->>N3: normalize
