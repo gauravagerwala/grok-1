@@ -15,8 +15,8 @@
       "input": "Model config (LanguageModelConfig, TransformerConfig), checkpoint path, optional init data, mesh configs",
       "output": "Initialized TrainingState with params, sharded across mesh",
       "entry_point": "runners.ModelRunner.load_or_init() or checkpoint.restore()",
-      "relevant_files": ["model.py", "runners.py", "checkpoint.py"],
-      "doc": ".exp/design-workflow-2.md"
+      "relevant_files": ["model.py", "runners.py", "checkpoint.py", "run.py"],
+      "doc": ".exp/design-workflow-2-model-loading-and-initialization.md"
     },
     {
       "name": "Model Forward Pass and Logits Computation",
@@ -25,7 +25,7 @@
       "output": "Logits arrays [batch, seq, vocab], updated memory for caching",
       "entry_point": "runners.ModelRunner.logits_fn or model forward functions",
       "relevant_files": ["runners.py", "model.py"],
-      "doc": ".exp/design-workflow-3.md"
+      "doc": ".exp/design-workflow-3-model-forward-pass-and-logits-computation.md"
     }
   ]
 }

@@ -46,14 +46,17 @@ The process ensures efficient loading of 314B parameters, correct mapping betwee
 
 ```mermaid
 sequenceDiagram
-    participant S as Script/User
+    participant RunPy as run.py (User Script)
+    participant Sec as Security Validation
     participant MR as ModelRunner
     participant MD as Model (model.py)
     participant CL as Checkpoint (checkpoint.py)
     participant JM as JAX Mesh
     participant D as Devices
 
-    S->>+MR: new ModelRunner(config)
+    RunPy->>Sec: validate_checkpoint(path, hash)
+    Sec-->>RunPy: Confirmed integrity
+    RunPy->>+MR: new ModelRunner(config)
     MR->>+MD: model.make(mesh) [in init]
     Note right of MR: initialize(local_mesh_config, between_hosts_config, init_data)
     MR->>+JM: make_mesh(configs)
@@ -79,7 +82,7 @@ sequenceDiagram
         JM-->>-MR: Sharded params
     end
 
-    MR-->>-S: Sharded TrainingState(params)
+    MR-->>-RunPy: Sharded TrainingState(params)
 ```
 
 ## Additional Design Aspects
@@ -110,6 +113,6 @@ sequenceDiagram
 - `model.py`: Architecture, configs, partition rules.
 - `runners.py`: ModelRunner, mesh setup, load_or_init.
 - `checkpoint.py`: restore, tensor loading, sharding utils.
-- `run.py`: Example config instantiation and runner usage.
+- `run.py`: Example config instantiation, checkpoint integrity validation via hash check before creating ModelRunner for secure loading, and integration with inference workflows.
 
 This design prioritizes correctness and distributed scalability for the massive Grok-1 model.
