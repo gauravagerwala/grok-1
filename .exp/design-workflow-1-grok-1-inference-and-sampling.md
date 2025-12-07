@@ -39,7 +39,7 @@ The workflow orchestrates model loading, compilation of sharded compute function
 ### tokenizer.model & Others
 - SentencePiece for subword tokenization (pad_token=0, eos_token=2).
 - Dependencies: JAX (distributed arrays, pjit, shard_map), Haiku (modules/transform), NumPy/Jax.numpy, sentencepiece.
-- checkpoints/: Directory for downloaded weights (torrent or HF).
+- checkpoints/: Directory for downloaded weights (torrent ~318 GB or HF).
 
 ## Initialization Sequence
 
@@ -127,6 +127,6 @@ sequenceDiagram
 - **Error/Edge Cases**: Assumes sufficient memory/GPUs; handles long contexts by left-truncation/padding. No built-in EOS handling (relies on max_len or app logic). Quantized weights require custom unpickling.
 - **Performance Notes**: MoE router/experts use JAX vmap/shard_map (serial per-token, inefficient for prod). Focus on correctness/single-host validation.
 - **Extensibility**: Modular Haiku design allows custom configs/modules. Generator interface suits serving multiple prompts concurrently.
-- **Dependencies & Setup**: `requirements.txt` (jax[cuda12_pip], haiku, etc.). Download ckpt via torrent/HF, place in checkpoints/.
+- **Dependencies & Setup**: `requirements.txt` (jax[cuda12_pip], haiku, etc.). Download ckpt via torrent (~318 GB)/HF, place in checkpoints/.
 
 This document captures the high-level design, derived from code analysis.

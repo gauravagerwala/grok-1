@@ -4,7 +4,7 @@
 This repository provides JAX and Haiku example code for loading the open-weights Grok-1 model (314 billion parameters) and running inference on it. The primary purpose is to demonstrate how to initialize the model architecture, load the massive checkpoint weights, set up distributed computation via JAX sharding, and perform token generation (sampling) from prompts. It serves as a starting point for researchers and developers to experiment with or build upon the Grok-1 model, which is a large language model designed for advanced natural language tasks. The code focuses on inference validation rather than efficient production deployment or training.
 
 Key capabilities:
-- Load model weights from checkpoint (supports torrent or Hugging Face download).
+- Load model weights from checkpoint (supports torrent (~318 GB estimated disk size) or Hugging Face download).
 - Tokenize input using SentencePiece.
 - Run autoregressive generation with top-k and nucleus (top-p) sampling.
 - Handle distributed execution across multiple GPUs using JAX's SPMD and pjit mechanisms.

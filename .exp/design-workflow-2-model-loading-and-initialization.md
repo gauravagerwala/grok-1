@@ -6,7 +6,7 @@ This workflow defines the Grok-1 model architecture using JAX and Haiku, and han
 
 **Inputs:**
 - Model configurations (`LanguageModelConfig`, `TransformerConfig`) specifying Grok-1 hyperparameters (e.g., 64 layers, 6144 embed dim, MoE with 8 experts/2 selected, GQA with 48/8 heads).
-- Checkpoint path (e.g., `./checkpoints/ckpt-0/` containing sharded tensor files).
+- Checkpoint path (e.g., `./checkpoints/ckpt-0/` containing sharded tensor files, total ~318 GB).
 - Mesh configurations: `local_mesh_config` (GPUs per host, e.g., (1, 8)), `between_hosts_config` (replicas/hosts).
 - Dummy init data for shape inference and initialization.
 
