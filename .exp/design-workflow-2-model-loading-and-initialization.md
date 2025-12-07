@@ -46,40 +46,46 @@ The process ensures efficient loading of 314B parameters, correct mapping betwee
 
 ```mermaid
 sequenceDiagram
-    participant S as Script/User
+    participant S as Script/User (e.g., run.py with try-except)
+    participant Logging
     participant MR as ModelRunner
     participant MD as Model (model.py)
     participant CL as Checkpoint (checkpoint.py)
     participant JM as JAX Mesh
     participant D as Devices
 
-    S->>+MR: new ModelRunner(config)
-    MR->>+MD: model.make(mesh) [in init]
-    Note right of MR: initialize(local_mesh_config, between_hosts_config, init_data)
-    MR->>+JM: make_mesh(configs)
-    JM-->>-MR: mesh
-    MR->>+MR: hk.transform(forward) & pjit
-    MR->>+MR: compute state_sharding via eval_shape & partition_rules
+    alt Try Model Loading (in run.py example)
+        S->>+MR: new ModelRunner(config)  // with comments
+        MR->>+MD: model.make(mesh) [in init]
+        Note right of MR: initialize(local_mesh_config, between_hosts_config, init_data)
+        MR->>+JM: make_mesh(configs)
+        JM-->>-MR: mesh
+        MR->>+MR: hk.transform(forward) & pjit
+        MR->>+MR: compute state_sharding via eval_shape & partition_rules
 
-    alt Load from Checkpoint
-        MR->>+MR: load_or_init(init_data, from_checkpoint=True)
-        MR->>+MR: eval_shape(init_fn) -> shapes
-        MR->>+CL: restore(path, shapes, mesh, sharding, params_only=True)
-        Note right of CL: load_tensors(): parallel unpickle sharded tensors<br/>from ckpt-0/tensorXXXX_YYY
-        CL->>+JM: host_local_to_global_array(state, mesh, sharding)
-        JM->>+D: Shard params across devices/hosts
-        D-->>-JM: 
-        JM-->>-CL: Sharded state
-        CL-->>-MR: params
-    else Random Init
-        MR->>+MR: load_or_init(init_data, from_checkpoint=False)
-        MR->>+MR: init_fn(rng, init_data) -> forward.init(rng, inputs)
-        Note right of MR: Generates random params matching shapes
-        MR->>+JM: Shard new params
-        JM-->>-MR: Sharded params
-    end
+        alt Load from Checkpoint
+            MR->>+MR: load_or_init(init_data, from_checkpoint=True)
+            MR->>+MR: eval_shape(init_fn) -> shapes
+            MR->>+CL: restore(path, shapes, mesh, sharding, params_only=True)
+            Note right of CL: load_tensors(): parallel unpickle sharded tensors<br/>from ckpt-0/tensorXXXX_YYY
+            CL->>+JM: host_local_to_global_array(state, mesh, sharding)
+            JM->>+D: Shard params across devices/hosts
+            D-->>-JM: 
+            JM-->>-CL: Sharded state
+            CL-->>-MR: params
+        else Random Init
+            MR->>+MR: load_or_init(init_data, from_checkpoint=False)
+            MR->>+MR: init_fn(rng, init_data) -> forward.init(rng, inputs)
+            Note right of MR: Generates random params matching shapes
+            MR->>+JM: Shard new params
+            JM-->>-MR: Sharded params
+        end
 
-    MR-->>-S: Sharded TrainingState(params)
+        MR-->>-S: Sharded TrainingState(params)
+        else Exception (e.g., load failure)
+            S->>Logging: logging.error(f"Failed to initialize...: {e}")
+            S->>S: return
+        end
 ```
 
 ## Additional Design Aspects
@@ -110,6 +116,6 @@ sequenceDiagram
 - `model.py`: Architecture, configs, partition rules.
 - `runners.py`: ModelRunner, mesh setup, load_or_init.
 - `checkpoint.py`: restore, tensor loading, sharding utils.
-- `run.py`: Example config instantiation and runner usage.
+- `run.py`: Example config instantiation with added explanatory comments on parameters, and ModelRunner usage within InferenceRunner, wrapped in try-except blocks in main() for catching and logging initialization errors using f-strings.
 
 This design prioritizes correctness and distributed scalability for the massive Grok-1 model.

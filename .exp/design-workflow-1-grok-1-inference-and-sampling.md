@@ -14,9 +14,11 @@ The workflow orchestrates model loading, compilation of sharded compute function
 ## Components
 
 ### run.py
-- Defines Grok-1 hyperparameters via `LanguageModelConfig` and `TransformerConfig` (e.g., vocab_size=131072, sequence_len=8192, emb_size=6144, num_layers=64, num_q_heads=48, num_kv_heads=8, num_experts=8, num_selected_experts=2, widening_factor=8, key_size=128, shard_activations=True).
-- Instantiates `InferenceRunner` with `ModelRunner`, checkpoint_path=\"./checkpoints/\", tokenizer_path=\"./tokenizer.model\", mesh configs (local=(1,8) for 8 GPUs, between_hosts=(1,1)).
-- Calls `initialize()` and `run()` generator, demonstrates sampling via `sample_from_model(gen, prompt, max_len=100, temperature=0.01)` on example prompt.
+- Defines `CKPT_PATH = "./checkpoints/"` as the path to the checkpoint directory.
+- Defines Grok-1 hyperparameters via `LanguageModelConfig` and `TransformerConfig` with inline comments for clarity (e.g., `vocab_size=128 * 1024,  # 128K vocabulary size`, `pad_token=0`, `eos_token=2`, `sequence_len=8192,  # Sequence length`, `emb_size=48 * 128,  # Embedding size`, `num_q_heads=48,  # Query heads`, `num_kv_heads=8,  # Key/Value heads`, `num_layers=64,  # Number of layers`, `num_experts=8,  # Mixture of Experts (MoE)`, `num_selected_experts=2,  # Selected experts for MoE`, `shard_activations=True`, etc.).
+- Instantiates `InferenceRunner` with parameters including `pad_sizes=(1024,)`, `runner=ModelRunner(model=grok_1_model, bs_per_device=0.125,  # Batch size per device, checkpoint_path=CKPT_PATH)`, `name="local"`, `load=CKPT_PATH`, `tokenizer_path="./tokenizer.model"`, `local_mesh_config=(1, 8),  # Configuration for the local execution mesh`, `between_hosts_config=(1, 1),  # Configuration for between-host execution`, all within a try-except block to handle initialization failures; logs error using f-string `f"Failed to initialize the inference runner: {e}"` and returns on exception.
+- Calls `inference_runner.initialize()` within the try block.
+- In a second try-except block, obtains generator via `gen = inference_runner.run()`, performs sampling with `sample_from_model(gen, inp, max_len=100, temperature=0.01)` where `inp = "The answer to life the universe and everything is of course"`, prints result using f-string `f"Output for prompt: '{inp}':\n{output}"`; logs inference errors similarly with f-string for consistency.
 
 ### runners.py
 - **ModelRunner**: Configures model dtype (bfloat16), computes batch sizes from bs_per_device * devices * replicas, creates hybrid JAX mesh, defines/transforms Haiku forward functions for full pass and logits-only, applies partition rules for sharding, loads or inits params via checkpoint restore. Supports quantization and activation sharding.
@@ -52,17 +54,28 @@ sequenceDiagram
     participant Model as model.py
     participant Checkpoint as checkpoint.py
     participant JAX as JAX Runtime
+    participant Logging
     User->>RunPy: Execute main()
-    RunPy->>IR: Create with config, MR, paths, meshes
-    IR->>MR: initialize(dummy_data, meshes)
-    MR->>Model: model.initialize(), fprop_dtype=bf16
-    Note over MR,JAX: Calculate batch sizes, create mesh (data, model axes)
-    MR->>MR: hk.transform forward/logits_fn with pjit sharding
-    MR->>Checkpoint: load_or_init -> restore(shapes, mesh, sharding)
-    Checkpoint->>MR: Sharded params (TrainingState)
-    IR->>IR: Load tokenizer, compile pjit funcs (sample_step, prefill_memory, new_memory) with shardings
-    IR->>IR: Precompile with dummy prompts for pad_sizes
-    RunPy->>IR: gen = run()  // generator setup with initial memory, settings, etc.
+    alt Try Initialize (with comments on config/meshes)
+        RunPy->>IR: Create with config (comments added), MR, paths, meshes (comments added)
+        IR->>MR: initialize(dummy_data, meshes)
+        MR->>Model: model.initialize(), fprop_dtype=bf16
+        Note over MR,JAX: Calculate batch sizes, create mesh (data, model axes)
+        MR->>MR: hk.transform forward/logits_fn with pjit sharding
+        MR->>Checkpoint: load_or_init -> restore(shapes, mesh, sharding)
+        Checkpoint->>MR: Sharded params (TrainingState)
+        IR->>IR: Load tokenizer, compile pjit funcs (sample_step, prefill_memory, new_memory) with shardings
+        IR->>IR: Precompile with dummy prompts for pad_sizes
+        else Exception
+            RunPy->>Logging: logging.error(f"Failed to initialize the inference runner: {e}")
+            RunPy->>User: return
+        end
+    alt Try Run and Sample
+        RunPy->>IR: gen = run()  // generator setup with initial memory, settings, etc.
+        Note over RunPy,IR: sample_from_model(gen, "The answer to life the universe and everything is of course", max_len=100, temperature=0.01)<br/>print(f"Output for prompt: '{inp}':\n{output}")
+        else Exception
+            RunPy->>Logging: logging.error(f"Failed during model inference: {e}")
+        end
 ```
 
 ## Inference and Sampling Sequence
@@ -79,7 +92,7 @@ sequenceDiagram
     participant Mem as KV Memory
     participant Out as Output
 
-    Note over Gen: Initial setup: memory, rngs, settings, last_output
+    Note over Gen: Called from run.py within try-except block for inference error handling and logging; Initial setup: memory, rngs, settings, last_output
 
     Gen->>Req: yield (wait for input)
     Req->>Gen: send Request(prompt, temp, p, seed, max_len)
