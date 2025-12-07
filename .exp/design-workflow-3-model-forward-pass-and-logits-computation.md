@@ -55,14 +55,15 @@ Pre-norm (with post-norms in code):
 
 ### MoELayer (model.py)
 - **Router**: Linear to expert logits (sharded over data), softmax probs, top-k=2 selection.
-- Dispatch: Tiles inputs, vmaps expert FFNs, uses shard_map for matmuls with one-hot expert selection and psum for combine.
-- Experts: SwiGLU (`gelu(linear_v) * linear` then linear_1).
-- Supports quantized weights in matmuls.
+- **Dispatch**: Tiles inputs, vmaps expert FFNs, uses shard_map (`moe_slow_matmul1` and `moe_slow_matmul2`) for matmuls with one-hot expert selection and psum for combine.
+- **Dequantization**: Within shard_map functions, replaces direct `weight * scales` with `rescale_quantized_weight(weight, scales)`, which checks shapes, reshapes mismatched axes (inserting (s, w//s) for weight and (s,1) for scales where s=scales_dim >1 and w%s==0), performs mul on expanded, reshapes back. Enables shards < 8 experts.
+- **Experts**: SwiGLU (`gelu(linear_v) * linear` then linear_1).
+- Supports quantized weights in matmuls with flexible sharding support.
 
 ### Supporting
 - **RMSNorm**: Custom impl with optional sharding, fp32 internal compute.
 - **Memory**: List of per-layer `KVMemory(k, v [B, max_len, kv_heads, head_dim], step [B])`.
-- **Linear / QuantizedWeight8bit**: Sharded linears with dequant on-the-fly.
+- **Linear / QuantizedWeight8bit**: Sharded linears with dequant on-the-fly via `rescale_quantized_weight` replacing direct mul in shard_map, supporting flexible broadcasting for sharding configs where weight.shape[1] % scales.shape[1] == 0.
 - **Partition Rules**: Explicit specs e.g., attn weights (`data`, `model`), MoE experts replicated or sharded.
 
 ## High-Level Sequence Diagram
@@ -82,7 +83,8 @@ sequenceDiagram
     Note over T,KV: Update KV per layer if provided
     loop 64 Decoder Layers
         T->>T: RMSNorm -> GQA Self-Attn (RoPE, causal) -> res-add -> RMSNorm
-        T->>T: RMSNorm -> MoE (top-2/8 experts, SwiGLU) -> res-add -> RMSNorm
+        T->>T: RMSNorm -> MoE (top-2/8 experts, SwiGLU with `rescale_quantized_weight` for flexible quantized dequant) -> res-add -> RMSNorm
+    Note over T: Updated to support fewer model shards than experts via tensor reshape in shard_map matmuls
     end
     T->>F: final hidden states [B, T, 6144]
     F->>O: norm -> project to vocab logits
@@ -105,11 +107,12 @@ sequenceDiagram
     participant Out as Layer Output
 
     In->>N1: normalize
-    N1->>A: compute QKV proj, RoPE, attn weights (causal mask), softmax, output proj; update layer KV cache
+    N1->>A: compute QKV proj, RoPE, attn weights (causal mask), softmax, output proj, update layer KV cache
     A->>N2: normalize attn output
     N2->>R1: attn + input residual
     R1->>N3: normalize
-    N3->>M: route (top-2 experts), dispatch to experts (SwiGLU FFN), weighted sum
+    N3->>M: route (top-2 experts), dispatch to experts (SwiGLU FFN via shard_map matmuls with `rescale_quantized_weight` for quantized dequant under variable model sharding), weighted sum
+    Note over M: New function adds reshape logic for scales broadcasting when shapes mismatch (e.g., fewer shards than experts)
     M->>N4: normalize ffn output
     N4->>R2: ffn + attn residual
     R2->>Out: updated hidden + layer memory
@@ -127,7 +130,7 @@ sequenceDiagram
 ## Optimizations and Trade-offs
 
 - **Precision**: bfloat16 for forward pass; fp32 for router/attention softmax stability.
-- **Quantization**: 8-bit weights loaded/dequantized during linear ops via custom shard_map mul.
+- **Quantization**: 8-bit weights (`QuantizedWeight8bit`) dequantized during linear ops and MoE matmuls via `rescale_quantized_weight` in custom shard_map mul, automatically handling broadcasting mismatches (e.g., when fewer model shards than experts) through tensor reshaping, preserving original behavior when compatible.
 - **Caching**: KV memory supports incremental updates; `step` tracks position for RoPE and masking.
 - **Masking**: Causal tril + padding; memory mask for cache length.
 - **Trade-offs**: Simplified MoE (no capacity factor enforcement, inefficient dispatch) prioritizes correctness over speed; requires multiple GPUs (e.g., 8+) due to model size (314B params).
