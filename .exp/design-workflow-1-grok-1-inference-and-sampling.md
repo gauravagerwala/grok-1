@@ -6,7 +6,7 @@ The \"Grok-1 Inference and Sampling\" workflow provides the machinery to load th
 
 Key inputs: Checkpoint in `./checkpoints/ckpt-0/`, `tokenizer.model`, GPU cluster, prompts as `Request` objects (prompt str, temperature float, nucleus_p float, rng_seed int, max_len int).  
 Outputs: Generated text strings.  
-Entry points: `run.py` for test run, or `InferenceRunner().run()` generator for streaming requests.  
+Entry points: `run.py` for secure automated test run with encryption/logging, or `InferenceRunner.predict(Request)` for single-request autoregressive generation.  
 Relevant files: `run.py`, `runners.py`, `model.py`, `checkpoint.py`, `tokenizer.model`.
 
 The workflow orchestrates model loading, compilation of sharded compute functions, prompt processing (prefill KV cache while sampling first token), and iterative single-token generation using cached attention keys/values, until max length or EOS.
@@ -52,56 +52,46 @@ sequenceDiagram
     participant Model as model.py
     participant Checkpoint as checkpoint.py
     participant JAX as JAX Runtime
-    User->>RunPy: Execute main()
-    RunPy->>IR: Create with config, MR, paths, meshes
+    participant Sec as Security (run.py)
+    User->>RunPy: Execute main() with env vars, logging, key mgmt
+    RunPy->>IR: initialize_inference_runner(config, paths from env, meshes)
     IR->>MR: initialize(dummy_data, meshes)
     MR->>Model: model.initialize(), fprop_dtype=bf16
-    Note over MR,JAX: Calculate batch sizes, create mesh (data, model axes)
-    MR->>MR: hk.transform forward/logits_fn with pjit sharding
-    MR->>Checkpoint: load_or_init -> restore(shapes, mesh, sharding)
-    Checkpoint->>MR: Sharded params (TrainingState)
-    IR->>IR: Load tokenizer, compile pjit funcs (sample_step, prefill_memory, new_memory) with shardings
-    IR->>IR: Precompile with dummy prompts for pad_sizes
-    RunPy->>IR: gen = run()  // generator setup with initial memory, settings, etc.
+    Note over MR,JAX: Calculate batch sizes, create mesh
+    MR->>MR: hk.transform forward/logits_fn/eval_forward with pjit
+    MR->>Checkpoint: load_or_init(True) -> restore from load path
+    Checkpoint->>MR: Sharded params
+    IR->>IR: set self.params/vocab_size, load tokenizer, text_to_token_ids
+    Note over IR: Simplified, no sampling pjit/precompile
+    RunPy->>IR: generate_text -> predict(Request)
+    RunPy->>Sec: encrypt_message & decrypt_message output
 ```
 
 ## Inference and Sampling Sequence
 
 ```mermaid
 sequenceDiagram
-    participant Gen as Generator (run())
-    participant Req as Request
-    participant Tok as Tokenizer
-    participant Prefill as prefill_memory
-    participant Step as sample_step
-    participant LM as LM forward
-    participant Samp as sample_token
-    participant Mem as KV Memory
-    participant Out as Output
-
-    Note over Gen: Initial setup: memory, rngs, settings, last_output
-
-    Gen->>Req: yield (wait for input)
-    Req->>Gen: send Request(prompt, temp, p, seed, max_len)
-    Gen->>Tok: encode(prompt) -> tokens
-    Gen->>Gen: pad tokens, create settings, active=1
-    Gen->>Prefill: call prefill_memory(tokens, len, new_settings, slot)
-    Prefill->>LM: hk_forward(tokens, new_mem, length, active)  // process prompt
-    LM->>Samp: sample_token from logits  // sample first token?
-    Prefill->>Mem: update KV cache with prompt tokens + first?
-    Prefill->>Gen: updated rngs, last_output, memory, settings
-    loop Autoregressive Sampling (while active and < max_len)
-        Gen->>Step: sample_step(params, rngs, last_output, memory, settings)
-        Step->>LM: hk_forward(last_token, memory)  // decode step
-        LM->>Samp: sample_token(logits, settings)
-        Step->>Mem: update memory with new KV (donate old)
-        Step->>Gen: new rngs, sample_output, memory
-        Gen->>Gen: append token to sequence, copy to host
-        alt Reached max_len or EOS?
-            Gen->>Out: decode all tokens -> yield text
-            Gen->>Gen: deactivate slot, free for new req
-        end
+    participant RunPy
+    participant IR
+    participant Tok
+    participant Forward
+    participant Samp
+    participant Sec
+    RunPy->>IR: generate_text -> predict(Request)
+    IR->>Tok: text_to_token_ids(prompt) -> token_ids
+    Note over IR: settings: temp, nucleus_p, vocab mask, active
+    loop up to max_len (stop on eos/pad)
+        IR->>IR: split step_rng from gen_rng
+        IR->>Forward: eval_forward(token_ids) -> lm_outputs
+        Forward->>IR: logits
+        IR->>Samp: sample_token(step_rng, lm_outputs, settings) -> new_token
+        Samp->>IR: 
+        IR->>IR: token_ids = concat(token_ids, new_token)
     end
+    IR->>IR: tokenizer.decode(token_ids.squeeze()) -> text
+    IR->>RunPy: text
+    RunPy->>Sec: encrypt_message(text) -> decrypt -> print
+    Note over IR: Simplified single loop, no KV cache/batching (change); fixes for correctness
 ```
 
 ## Sharding and Distributed Execution
