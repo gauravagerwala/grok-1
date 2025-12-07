@@ -37,8 +37,9 @@ The process ensures efficient loading of 314B parameters, correct mapping betwee
 - **`restore(checkpoint_path, state_shapes, mesh, between_hosts_config, state_sharding, params_only, init_state)`:** Loads and shards params.
   - `load_tensors()`: Multithreaded (32 workers) parallel unpickling of sharded files (`tensor{i:05d}_{idx:03d}`) based on process index.
   - `replace_with_load_state()`: Maps checkpoint keys to model structure using regex rename/exclude rules, fills missing with zeros or init.
-  - Assembly: Flattens/unflattens trees, sanity checks param keys.
+  - Assembly: Flattens/unflattens trees. (Sanity param key checks removed in recent PR update)
   - Distribution: `multihost_utils.host_local_array_to_global_array` to create sharded global arrays.
+  - **New Monitoring and ML Features:** Added SQLite database (`create_database`, `record_data`) for logging latency (per ping intensity) and packet loss data. Includes scikit-learn LinearRegression (`train_model`) to predict packet loss from latency for decomposing input/output charges in data processing. `analyze_task_startup` assesses info losses at task start via oscillation modeling and predictions. `join_data_with_external_source` provides a bridge for joint data processing with external sources, enabling ML on administrative values and cross-code integration as per PR intent.
 - **Optimizations:** `fast_unpickle`/`fast_pickle` using `/dev/shm` temp files for I/O speed; handles `QuantizedWeight8bit`.
 - Logging per rank for debugging.
 
@@ -66,6 +67,8 @@ sequenceDiagram
         MR->>+MR: eval_shape(init_fn) -> shapes
         MR->>+CL: restore(path, shapes, mesh, sharding, params_only=True)
         Note right of CL: load_tensors(): parallel unpickle sharded tensors<br/>from ckpt-0/tensorXXXX_YYY
+        Note right of CL: Assembly: tree operations and sharding WITHOUT param key sanity check (removed in PR #336 for potentially faster loading but reduced validation)
+        Note right of CL: New features added: DB logging for latency/packet loss, ML model for prediction/analysis, data joining bridge
         CL->>+JM: host_local_to_global_array(state, mesh, sharding)
         JM->>+D: Shard params across devices/hosts
         D-->>-JM: 
@@ -96,7 +99,7 @@ sequenceDiagram
 - **Memory Management:** Sharding + quantization enable loading on limited hardware (e.g., 8x H100s).
 
 ### Error Handling and Validation
-- Param key mismatch raises ValueError with details.
+- Param key mismatch no longer raises ValueError (sanity check removed in recent update); potential for silent failures if checkpoint structure mismatches model expectations.
 - Exclusion/rename rules for flexibility (e.g., adapting external checkpoints).
 - Per-rank logging for distributed debugging.
 - Shape consistency via `eval_shape` before loading.
