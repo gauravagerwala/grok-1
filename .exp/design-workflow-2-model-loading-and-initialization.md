@@ -23,7 +23,7 @@ The process ensures efficient loading of 314B parameters, correct mapping betwee
 - **Configurations:**
   - `TransformerConfig`: Core params including `emb_size=6144`, `key_size=128`, `num_layers=64`, `num_q_heads=48`, `num_kv_heads=8`, MoE settings (`num_experts=8`, `num_selected_experts=2`, `widening_factor=8`), sharding axes (`data_axis`, `model_axis`), activation sharding flag.
   - `LanguageModelConfig`: Extends with `vocab_size=131072`, `sequence_len=8192`, embedding/output scales, `make()` method to instantiate `LanguageModel` Haiku module (embeddings → transformer → output logits).
-- **Architecture Modules:** Haiku-based decoder-only transformer with RMSNorm, Multi-Head Attention (GQA, RoPE, KV caching), MoE FFN (SwiGLU), custom Linear with quantization support.
+- **Architecture Modules:** Haiku-based decoder-only transformer with RMSNorm, Multi-Head Attention (GQA, RoPE w/ optional fused Triton kernel optimization, KV caching), MoE FFN (SwiGLU), custom Linear with quantization support.
 - **Sharding:** `partition_rules()` returns specs like `P('model', None)` for weights, enabling data/model parallelism.
 - **Initialization:** Uses Haiku initializers with config scales; supports `fprop_dtype=jnp.bfloat16`.
 
